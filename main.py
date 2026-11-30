@@ -1,5 +1,5 @@
 
-
+import csv
 from PyQt6.QtCore import    (
                             QTimer, 
                             QSize, 
@@ -14,10 +14,23 @@ from PyQt6.QtWidgets import (
                             QStackedLayout, 
                             QLabel,
                             QSizePolicy,
+                            QProgressBar,
+                            QPushButton,
                             )
 from pyvidplayer2 import VideoPyQT
 
 VIDEO = VideoPyQT("videos/testRHOA.mp4")
+CAPTIONS = []
+with open("captions/testRHOA.csv", 'r') as captions:
+    captionsFile = csv.reader(captions)
+    next(captionsFile, None)
+    for caption in captionsFile:
+        caption[0] = int(caption[0])
+        caption[1] = int(caption[1])
+        CAPTIONS.append(caption)
+
+CURRIDX = 0
+NEXTIDX = 1
 
 class VideoWidget(QWidget):
     def __init__(self, video, parent=None):
@@ -66,19 +79,34 @@ class VideoArea(QWidget):
 
 class Window(QMainWindow):
     def __init__(self):
+        global MINS, SECS
+
         super().__init__()
 
         self.video = VIDEO
         self.videoWidget = VideoWidget(self.video)
         self.videoArea = VideoArea(self.videoWidget)
 
+        self.setFocus()
+
         bannerTop = QHBoxLayout()
         bannerTop.addWidget(QLabel("Top Banner"))
         bannerTop.addStretch()
 
         bannerBtm = QHBoxLayout()
-        bannerBtm.addWidget(QLabel("Bottom Banner"))
-        bannerBtm.addStretch()
+
+        seekBackwards = QPushButton("«")
+        seekBackwards.clicked.connect(self.seekBackward)
+
+        self.progBar = QProgressBar()
+        self.progBar.setTextVisible(False)
+
+        seekForwards = QPushButton("»")
+        seekForwards.clicked.connect(self.seekForward)
+
+        bannerBtm.addWidget(seekBackwards)
+        bannerBtm.addWidget(self.progBar, 1)      # stretch so the bar fills the gap
+        bannerBtm.addWidget(seekForwards)
 
         mainLayout = QVBoxLayout()
         mainLayout.addLayout(bannerTop)
@@ -92,7 +120,20 @@ class Window(QMainWindow):
         self._aspect_set = False
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._check_size)
+        self.timer.timeout.connect(self.tick)
         self.timer.start(16)
+
+    def keyPressEvent(self, event):
+        key = event.key()
+
+        if key == Qt.Key.Key_Space:
+            VIDEO.toggle_pause()
+        elif key == Qt.Key.Key_Left:
+            self.seekBackward()
+        elif key == Qt.Key.Key_Right:
+            self.seekForward()
+        else:
+            super().keyPressEvent(event)
 
     def closeEvent(self, event):
         self.video.close()
@@ -104,7 +145,19 @@ class Window(QMainWindow):
         w, h = self.video.current_size
         if w > 0 and h > 0:
             self.videoArea.set_aspect(w, h)
+            self.progBar.setRange(0, int(self.video.duration))
             self._aspect_set = True
+
+    def seekForward(self):
+        self.video.seek(5, relative=True)
+    
+    def seekBackward(self):
+        self.video.seek(-5, relative=True)
+
+    def tick(self):
+        global CURRIDX, NEXTIDX
+        self.progBar.setValue(int(self.video.get_pos()))
+
 
 app = QApplication([])
 win = Window()
