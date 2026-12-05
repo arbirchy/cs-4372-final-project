@@ -27,7 +27,9 @@ from PyQt6.QtWidgets import (
                             QMessageBox,
                             QCheckBox,
                             QSpinBox,
+                            QDoubleSpinBox,
                             QLineEdit,
+                            QComboBox,
                             )
 from pyvidplayer2 import VideoPyQT
 import pyttsx3
@@ -71,16 +73,38 @@ def initTTS(captions, ident):
             ttsEngine.runAndWait()
     return
 
+def styleSheet(option):
+    #guard
+    if(option is None):
+        return "color: black; background: rgba(255,255,255,255); font-size: 14px;"
+
+    #options
+    if(option == "White on Solid Black"):
+        return "color: white; background: rgba(0,0,0,255); font-size: 14px;"
+    elif(option == "White on Transparent Black"):
+        return "color: white; background: rgba(0,0,0,160); font-size: 14px;"
+    elif(option == "Black on Solid White"):
+        return "color: black; background: rgba(255,255,255,255); font-size: 14px;"
+
+    #fallback case    
+    return "color: white; background: rgba(0,0,0,160); font-size: 14px;"
+
+BLANK = "color: white; background: rgba(0,0,0,0); font-size: 14px;" # blank stylesheet global
+
 def writeConfig (
                 isTTS,
                 ttsRate,
                 isCaptions,
+                playbackRate,
+                captionsStyle,
                 ):
     config = configparser.ConfigParser()
     config["General"] = {
         "ttsOn": str(isTTS),
         "ttsRate": str(ttsRate),
         "capsOn": str(isCaptions),
+        "videoPlaybackRate": str(playbackRate),
+        "captionsStyle": str(captionsStyle),
     }
     with open("preferences.ini", 'w') as configfile:
         config.write(configfile)
@@ -93,11 +117,15 @@ def readConfig():
     isTTS = config.getboolean("General", "ttsOn")
     ttsRate = config.getint("General", "ttsRate")
     isCaps = config.getboolean("General", "capsOn")
+    vpr = config.getfloat("General", "videoPlaybackRate")
+    style = config.get("General", "captionsStyle")
 
     configDict = {
         "ttsOn": isTTS,
         "ttsRate": ttsRate,
         "capsOn": isCaps,
+        "vpr": vpr,
+        "style": style,
     }
 
     return configDict
@@ -176,6 +204,8 @@ class VideoArea(QWidget):
 
 class Window(QMainWindow):
     def __init__(self):
+        global BLANK
+
         super().__init__()
 
         self.CAPTIONS = []
@@ -203,10 +233,7 @@ class Window(QMainWindow):
         self.captionLabel = QLabel("", self.caption)
         self.captionLabel.setWordWrap(True)
         self.captionLabel.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom)
-        self.captionLabel.setStyleSheet(
-            "color: white; background: rgba(0,0,0,160);"
-            "font-size: 14px; padding: 6px;"
-        )
+        self.captionLabel.setStyleSheet(BLANK)
         self.captionLabel.adjustSize()
         capLayout = QVBoxLayout(self.caption)
         capLayout.addStretch()
@@ -366,15 +393,14 @@ class Window(QMainWindow):
         self.s.show()
 
     def updateConfig(self):
-        print(f"updateConfig: {self.config} -> ", end="")
+        global BLANK
+
+        old = self.config
         self.config = readConfig()
-        print(self.config, flush=True)
 
         if not self.config["capsOn"]:
             self.captionLabel.setText("")
-            self.captionLabel.setStyleSheet(
-                "color: white; background: rgba(0,0,0,0); font-size: 14px;"
-            )
+            self.captionLabel.setStyleSheet(BLANK)
         elif self.CAPTIONS and self.video is not None:
             self._show_caption(self.cue_idx)
 
@@ -386,6 +412,9 @@ class Window(QMainWindow):
             self.playing_cue = -1
             self.playing_overruns = False
 
+        if((self.config["vpr"] != old["vpr"]) and (self.config["vpr"] != self.video.speed)):
+            self.video.set_speed(self.config["vpr"])
+
     def tick(self):
         if ((self.video is None) or (self.video.paused)):
             return
@@ -395,21 +424,16 @@ class Window(QMainWindow):
         self._sync_caption(pos)
 
     def _show_caption(self, i):
+        global BLANK
         cue = self.CAPTIONS[i]
 
         if cue[4] == 0:
             text = cue[3].replace("\\n", "\n").replace(";", ",").strip()
             if(text == "x" or text == "" or self.config["capsOn"] == False):
                 text = ""
-                self.captionLabel.setStyleSheet(
-                    "color: white; background: rgba(0,0,0,0);"
-                    "font-size: 14px;"
-                )
+                self.captionLabel.setStyleSheet(BLANK)
             else:
-                self.captionLabel.setStyleSheet(
-                    "color: white; background: rgba(0,0,0,160);"
-                    "font-size: 14px;"
-                )
+                self.captionLabel.setStyleSheet(styleSheet(self.config["style"]))
             if text != self.captionLabel.text():
                 self.captionLabel.setText(text)
 
@@ -497,20 +521,46 @@ class PreferencesPane(QWidget):
 
         self.capsOnControl = QCheckBox()
         self.capsOnControl.setChecked(self.config["capsOn"])
+        self.capsOnControl.toggled.connect(self.capsOnUpdate)
 
         capsOnControlWrap = QHBoxLayout()               
         capsOnControlWrap.addWidget(QLabel("Captions On?")) 
         capsOnControlWrap.addWidget(self.capsOnControl)       
-        self.capsOnControl.toggled.connect(self.capsOnUpdate)
 
+        self.vprControl = QDoubleSpinBox()
+        self.vprControl.setRange(.25, 4.0)
+        self.vprControl.setValue(self.config["vpr"])
+        self.vprControl.valueChanged.connect(self.vprUpdate)
+
+        vprControlWrap = QHBoxLayout()                    
+        vprControlWrap.addWidget(QLabel("Video Playback Rate"))  
+        vprControlWrap.addWidget(self.vprControl)      
+
+        self.styleControl = QComboBox()
+        self.styleControl.addItems(["White on Solid Black",
+                                   "White on Transparent Black",
+                                   "Black on Solid White"])
+        self.styleControl.setCurrentText(self.config["style"])
+        self.styleControl.currentTextChanged.connect(self.styleUpdate)
+
+        styleControlWrap = QHBoxLayout()                         
+        styleControlWrap.addWidget(QLabel("Captions Style"))
+        styleControlWrap.addWidget(self.styleControl)              
+
+        layout.addLayout(vprControlWrap)
         layout.addLayout(ttsOnControlWrap)
         layout.addLayout(ttsRateControlWrap)
         layout.addLayout(capsOnControlWrap)
+        layout.addLayout(styleControlWrap)
         self.setLayout(layout)
 
     def apply(self):
         if(not self.config == None):
-            writeConfig(self.config["ttsOn"], self.config["ttsRate"], self.config["capsOn"])
+            writeConfig(self.config["ttsOn"], 
+                        self.config["ttsRate"], 
+                        self.config["capsOn"], 
+                        self.config["vpr"],
+                        self.config["style"])
             self.changed.emit()
 
     def ttsOnUpdate(self):
@@ -523,7 +573,15 @@ class PreferencesPane(QWidget):
 
     def capsOnUpdate(self):
         self.config["capsOn"] = self.capsOnControl.isChecked()
-        self.apply()     
+        self.apply()
+
+    def vprUpdate(self):
+        self.config["vpr"] = self.vprControl.value()
+        self.apply()
+
+    def styleUpdate(self):
+        self.config["style"] = self.styleControl.currentText()
+        self.apply()
 
 class SearchPane(QWidget):
     def __init__(self, parent=None):
