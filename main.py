@@ -140,6 +140,7 @@ class Window(QMainWindow):
         self.cue_idx = 1
         self.id = ""
         self.playing_cue = -1
+        self.playing_overruns = False
 
         self.video = None
         self.videoWidget = VideoWidget(None)
@@ -238,6 +239,7 @@ class Window(QMainWindow):
         self._aspect_set = False
         self.id = id
         self.playing_cue = -1
+        self.playing_overruns = False
         self.progress.setMaximum(int(video.duration))
 
     def keyPressEvent(self, event):
@@ -342,6 +344,8 @@ class Window(QMainWindow):
         self._start_tts(i)
 
     def _start_tts(self, i):
+        print(f"START cue {i} at pos={self.video.get_pos():.2f} playing_cue={self.playing_cue}", flush=True)
+
         if self.playing_overruns and self.audioPlayer.is_playing():
             return
 
@@ -366,13 +370,16 @@ class Window(QMainWindow):
 
         ttsLength = AudioSegment.from_file(path).duration_seconds
         start = self.cue_time(cue)
-        end = self.cue_time(self.CAPTIONS[i + 1]) if i + 1 < len(self.CAPTIONS) else self.video.duration
+        end = self.cue_time(self.CAPTIONS[i + 1]) if i + 1 < len(self.CAPTIONS) else start + ttsLength
         vidLength = end - start
         if vidLength <= 0 or ttsLength <= 0:
             return
 
         factor = vidLength / ttsLength
-        if 0.25 < factor < 10.0:
+        if 0.9 < factor < 1.1:
+            self.video.set_speed(1.0)
+            self.video.set_volume(1.0)
+        elif 0.25 < factor < 10.0:
             self.video.set_speed(factor)
             self.video.set_volume(.5)
 
@@ -385,6 +392,7 @@ class Window(QMainWindow):
         pos = self.video.get_pos()
         self.cue_idx = 0
         self.playing_cue = -1
+        self.playing_overruns = False
         self.audioPlayer.stop()
         self._sync_caption(pos)
 
