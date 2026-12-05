@@ -1,8 +1,8 @@
 # TODO:
 # - transcript searcher
-# - complete test cases
-# - measure statistics
-# - write report
+# - complete 3 more test cases
+# - measure statistics in log.csv and report statistics
+# - write report (diagrams, information flow, etc)
 
 import csv
 from PyQt6.QtCore import    (
