@@ -1,5 +1,7 @@
+# AI DISCLOSURE:
+# EcoGPT was used to assist me in crafting the GUI, not for media components.
+
 # TODO:
-# - transcript searcher
 # - complete 3 more test cases
 # - measure statistics in log.csv and report statistics
 # - write report (diagrams, information flow, etc)
@@ -30,6 +32,7 @@ from PyQt6.QtWidgets import (
                             QDoubleSpinBox,
                             QLineEdit,
                             QComboBox,
+                            QScrollArea,
                             )
 from pyvidplayer2 import VideoPyQT
 import pyttsx3
@@ -334,7 +337,9 @@ class Window(QMainWindow):
         elif key == Qt.Key.Key_F:
             self.fileInputWindow()
         elif key == Qt.Key.Key_P:
-            self.preferencesWindow()    
+            self.preferencesWindow() 
+        elif key == Qt.Key.Key_T:
+            self.searchWindow()   
         else:
             super().keyPressEvent(event)
 
@@ -362,7 +367,12 @@ class Window(QMainWindow):
         self._resync()
 
     def seekSlider(self):
-        self.video.seek(self.progress.sliderPosition())
+        self.video.seek(self.progress.sliderPosition(), relative=False)
+        self._resync()
+
+    def seekToCue(self, i):
+        cue = self.CAPTIONS[i]
+        self.video.seek(self.cue_time(cue), relative=False)
         self._resync()
 
     def cue_time(self, row):
@@ -385,11 +395,19 @@ class Window(QMainWindow):
         if(self.p == None):
             self.p = PreferencesPane()
             self.p.changed.connect(self.updateConfig)
+        self.p.setWindowTitle("Preferences")
         self.p.show()
 
     def searchWindow(self):
-        if(self.s == None):
-            self.s = SearchPane()
+        if self.s is None:
+            self.s = SearchPane(self.CAPTIONS)
+            self.s.selected.connect(self.seekToCue)
+        else:
+            self.s.setCaptions(self.CAPTIONS)
+        self.s.setMinimumWidth(480)
+        self.s.resize(420, 640)
+        self.s.setMinimumSize(QSize(420, 640))
+        self.s.setWindowTitle("Transcript Search")
         self.s.show()
 
     def updateConfig(self):
@@ -584,11 +602,92 @@ class PreferencesPane(QWidget):
         self.apply()
 
 class SearchPane(QWidget):
-    def __init__(self, parent=None):
+    selected = pyqtSignal(int)
+    
+    def __init__(self, captions, parent=None):
         super().__init__(parent)
+
+        self.CAPTIONS = list(captions)
+
+        self.searchBox = QLineEdit()
+        self.searchBox.setClearButtonEnabled(True)
+        self.searchBox.textChanged.connect(self.runSearch)
+
+        self.resultsHost = QWidget()
+        self.resultsLayout = QVBoxLayout(self.resultsHost)
+        self.resultsLayout.setAlignment(Qt.AlignmentFlag.AlignTop)
+
+        self.resultsScroll = QScrollArea()
+        self.resultsScroll.setWidgetResizable(True)
+        self.resultsScroll.setWidget(self.resultsHost)
+        self.resultsScroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
         layout = QVBoxLayout()
-        layout.addWidget(QLabel("Testing - not implemented yet"))
+        layout.addWidget(self.searchBox)
+        layout.addWidget(self.resultsScroll)
+
         self.setLayout(layout)
+
+        QTimer.singleShot(0, self.runSearch)
+
+    def str_cue_time(self, row):
+        minutes = str(row[0])
+        seconds = row[1]
+        centiseconds = row[2]
+
+        if(0 <= seconds <= 10):
+            seconds = "0" + str(seconds)
+        else:
+            seconds = str(seconds)
+
+        if(0 <= centiseconds <= 10):
+            centiseconds = "0" + str(centiseconds)
+        else:
+            centiseconds = str(centiseconds)
+
+        return (minutes + ":" + seconds + "." + centiseconds)
+
+    def setCaptions(self, captions):
+        self.CAPTIONS = captions
+
+    def clearResults(self):
+        while self.resultsLayout.count():
+            item = self.resultsLayout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+
+    def runSearch(self, text=""):
+        if(not self.CAPTIONS):
+            return
+
+        self.clearResults()
+
+        query = text.strip().lower()
+        for i, cue in enumerate(self.CAPTIONS):
+            if(query and (query not in cue[3].lower())):
+                continue
+            row = QWidget()
+            rowLayout = QHBoxLayout(row)
+            rowLayout.setContentsMargins(0, 0, 0, 0)
+
+            btn = QPushButton(self.str_cue_time(cue))
+            btn.setFixedWidth(64)
+            btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            btn.clicked.connect(lambda _=False, i=i: self.selected.emit(i))
+
+            data = cue[3].replace("\\n", "\n").strip().replace(";", ",")
+            if(data == 'x' or data == ''):
+                data = "[Break]"
+            if(cue[4] != 0):
+                data = "[" + data + "]"
+            label = QLabel(data)
+            label.setWordWrap(True)
+
+            rowLayout.addWidget(btn)
+            rowLayout.addWidget(label, 1)
+            self.resultsLayout.addWidget(row)
 
 def main():
     app = QApplication([])
