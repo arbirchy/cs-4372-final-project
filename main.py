@@ -8,7 +8,8 @@ import csv
 from PyQt6.QtCore import    (
                             QTimer, 
                             QSize, 
-                            Qt
+                            Qt,
+                            pyqtSignal,
                             )
 from PyQt6.QtWidgets import (
                             QApplication, 
@@ -24,6 +25,9 @@ from PyQt6.QtWidgets import (
                             QSlider,
                             QFileDialog,
                             QMessageBox,
+                            QCheckBox,
+                            QSpinBox,
+                            QLineEdit,
                             )
 from pyvidplayer2 import VideoPyQT
 import pyttsx3
@@ -34,30 +38,71 @@ import subprocess
 import configparser
 
 ttsEngine = pyttsx3.init()
-ttsEngine.setProperty('rate', 100)
+ttsEngine.setProperty('rate', 150)
 
-def initialize(f, id):
+# global helper functions
+def initialize(f, ident):
     video = VideoPyQT(f)
     captions = []
 
-    with open(f"captions/{id}.csv", "r") as fh:
+    config = readConfig()
+    ttsEngine.setProperty('rate', config["ttsRate"])
+
+    with open(f"captions/{ident}.csv", "r") as fh:
         reader = csv.reader(fh)
         next(reader, None)
         for row in reader:
             row[0], row[1], row[2], row[4] = int(row[0]), int(row[1]), int(row[2]), int(row[4])
             captions.append(row)
 
-    os.makedirs(f"tts/{id}", exist_ok=True)
+    os.makedirs(f"tts/{ident}", exist_ok=True)
 
+    initTTS(captions, ident)
+
+    return video, captions, config
+
+def initTTS(captions, ident):
     for i, cue in enumerate(captions):
-        path = f"tts/{id}/{i}.mp3"
-        if( (cue[4] != 0) and ( not (os.path.exists(path) ) ) ):
+        path = f"tts/{ident}/{i}.wav"
+        if(os.path.exists(path)):
+            os.remove(path)
+        if( cue[4] != 0 ):
             ttsEngine.save_to_file(cue[3], path)
             ttsEngine.runAndWait()
+    return
 
-    return video, captions
+def writeConfig (
+                isTTS,
+                ttsRate,
+                isCaptions,
+                ):
+    config = configparser.ConfigParser()
+    config["General"] = {
+        "ttsOn": str(isTTS),
+        "ttsRate": str(ttsRate),
+        "capsOn": str(isCaptions),
+    }
+    with open("preferences.ini", 'w') as configfile:
+        config.write(configfile)
 
+def readConfig():
+    config = configparser.ConfigParser()
+    
+    config.read("preferences.ini")
 
+    isTTS = config.getboolean("General", "ttsOn")
+    ttsRate = config.getint("General", "ttsRate")
+    isCaps = config.getboolean("General", "capsOn")
+
+    configDict = {
+        "ttsOn": isTTS,
+        "ttsRate": ttsRate,
+        "capsOn": isCaps,
+    }
+
+    return configDict
+
+# create an instance of local ffmpeg to play tts files
 class AudioPlayer:
     def __init__(self):
         self.proc = None
@@ -138,9 +183,13 @@ class Window(QMainWindow):
         self.audioPlayer = AudioPlayer()
 
         self.cue_idx = 1
-        self.id = ""
+        self.ident = ""
         self.playing_cue = -1
         self.playing_overruns = False
+        self.config = None
+
+        self.p = None
+        self.s = None
 
         self.video = None
         self.videoWidget = VideoWidget(None)
@@ -171,10 +220,14 @@ class Window(QMainWindow):
         fileInput.clicked.connect(self.fileInputWindow)
         fileInput.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         preferences = QPushButton("Preferences")
-        # preferences.clicked.connect()
+        preferences.clicked.connect(self.preferencesWindow)
         preferences.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        search = QPushButton("Search")
+        search.clicked.connect(self.searchWindow)
+        search.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         bannerTop.addWidget(fileInput)
         bannerTop.addWidget(preferences)
+        bannerTop.addWidget(search)
         bannerTop.addStretch()
 
         bannerBtm = QHBoxLayout()
@@ -220,12 +273,12 @@ class Window(QMainWindow):
 
         QTimer.singleShot(0, self.fileInputWindow)
 
-    def loadVideo(self, path, id):
+    def loadVideo(self, path, ident):
         try:
-            video, captions = initialize(path, id)
+            video, captions, self.config = initialize(path, ident)
         except FileNotFoundError:
             QMessageBox.warning(self, self.tr("Missing captions"),
-                                self.tr(f"No captions/{id}.csv found."))
+                                self.tr(f"No captions/{ident}.csv found."))
             return
 
         if(not(self.video is None)):
@@ -237,7 +290,7 @@ class Window(QMainWindow):
         self.CAPTIONS = captions
         self.cue_idx = 0
         self._aspect_set = False
-        self.id = id
+        self.ident = ident
         self.playing_cue = -1
         self.playing_overruns = False
         self.progress.setMaximum(int(video.duration))
@@ -292,14 +345,44 @@ class Window(QMainWindow):
         if not fileName:
             return
 
-        id = os.path.splitext(os.path.basename(fileName))[0]
+        ident = os.path.splitext(os.path.basename(fileName))[0]
         
         print(fileName)
-        print(id)
+        print(ident)
 
-        self.loadVideo(fileName, id)
+        self.loadVideo(fileName, ident)
 
-    # def preferencesWindow(self):
+    def preferencesWindow(self):
+        if(self.p == None):
+            self.p = PreferencesPane()
+            self.p.changed.connect(self.updateConfig)
+        self.p.show()
+
+    def searchWindow(self):
+        if(self.s == None):
+            self.s = SearchPane()
+        self.s.show()
+
+    def updateConfig(self):
+        print(f"updateConfig: {self.config} -> ", end="")
+        self.config = readConfig()
+        print(self.config, flush=True)
+
+        if not self.config["capsOn"]:
+            self.captionLabel.setText("")
+            self.captionLabel.setStyleSheet(
+                "color: white; background: rgba(0,0,0,0); font-size: 14px;"
+            )
+        elif self.CAPTIONS and self.video is not None:
+            self._show_caption(self.cue_idx)
+
+        if not self.config["ttsOn"]:
+            self.audioPlayer.stop()
+            self.playing_cue = -1
+            self.playing_overruns = False
+        else:
+            self.playing_cue = -1
+            self.playing_overruns = False
 
     def tick(self):
         if ((self.video is None) or (self.video.paused)):
@@ -314,7 +397,7 @@ class Window(QMainWindow):
 
         if cue[4] == 0:
             text = cue[3].replace("\\n", "\n").replace(";", ",").strip()
-            if text == "x" or text == "":
+            if(text == "x" or text == "" or self.config["capsOn"] == False):
                 text = ""
                 self.captionLabel.setStyleSheet(
                     "color: white; background: rgba(0,0,0,0);"
@@ -329,7 +412,7 @@ class Window(QMainWindow):
                 self.captionLabel.setText(text)
 
     def _sync_caption(self, pos):
-        if not self.CAPTIONS:
+        if((not self.CAPTIONS) or (self.config["capsOn"] == False and self.config["ttsOn"] == False)):
             return
 
         i = 0
@@ -341,7 +424,9 @@ class Window(QMainWindow):
         if i == self.cue_idx:
             return
         self.cue_idx = i
-        self._start_tts(i)
+
+        if(self.config["ttsOn"] == True):
+            self._start_tts(i)
 
     def _start_tts(self, i):
         print(f"START cue {i} at pos={self.video.get_pos():.2f} playing_cue={self.playing_cue}", flush=True)
@@ -364,7 +449,7 @@ class Window(QMainWindow):
         if self.playing_cue == i:
             return
 
-        path = f"tts/{self.id}/{i}.mp3"
+        path = f"tts/{self.ident}/{i}.wav"
         if not os.path.exists(path):
             return
 
@@ -396,9 +481,76 @@ class Window(QMainWindow):
         self.audioPlayer.stop()
         self._sync_caption(pos)
 
-app = QApplication([])
-win = Window()
-win.setWindowTitle("Accessible Media Player")
-win.setMinimumSize(QSize(640,420))
-win.show()
-app.exec()
+class PreferencesPane(QWidget):
+    changed = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QVBoxLayout()
+
+        self.config = readConfig()
+        self.ttsOnControl = QCheckBox()
+        self.ttsOnControl.setChecked(self.config["ttsOn"])
+        self.ttsOnControl.toggled.connect(self.ttsOnUpdate)
+
+        ttsOnControlWrap = QHBoxLayout()
+        ttsOnControlWrap.addWidget(QLabel("TTS On?"))
+        ttsOnControlWrap.addWidget(self.ttsOnControl)
+
+        self.ttsRateControl = QSpinBox()
+        self.ttsRateControl.setRange(25, 300)
+        self.ttsRateControl.setValue(self.config["ttsRate"])
+        self.ttsRateControl.editingFinished.connect(self.ttsRateUpdate)
+
+        ttsRateControlWrap = QHBoxLayout()
+        ttsRateControlWrap.addWidget(QLabel("TTS Rate"))
+        ttsRateControlWrap.addWidget(self.ttsRateControl)     
+
+        self.capsOnControl = QCheckBox()
+        self.capsOnControl.setChecked(self.config["capsOn"])
+
+        capsOnControlWrap = QHBoxLayout()               
+        capsOnControlWrap.addWidget(QLabel("Captions On?")) 
+        capsOnControlWrap.addWidget(self.capsOnControl)       
+        self.capsOnControl.toggled.connect(self.capsOnUpdate)
+
+        layout.addLayout(ttsOnControlWrap)
+        layout.addLayout(ttsRateControlWrap)
+        layout.addLayout(capsOnControlWrap)
+        self.setLayout(layout)
+
+    def apply(self):
+        if(not self.config == None):
+            writeConfig(self.config["ttsOn"], self.config["ttsRate"], self.config["capsOn"])
+            self.changed.emit()
+
+    def ttsOnUpdate(self):
+        self.config["ttsOn"] = self.ttsOnControl.isChecked()
+        self.apply()
+
+    def ttsRateUpdate(self):
+        self.config["ttsRate"] = self.ttsRateControl.value()
+        self.apply()
+
+    def capsOnUpdate(self):
+        self.config["capsOn"] = self.capsOnControl.isChecked()
+        self.apply()
+        
+
+class SearchPane(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QVBoxLayout()
+        layout.addWidget(QLabel("Testing - not implemented yet"))
+        self.setLayout(layout)
+
+def main():
+    app = QApplication([])
+    win = Window()
+    win.setWindowTitle("Accessible Media Player")
+    win.setMinimumSize(QSize(640,420))
+    win.show()
+    app.exec()
+
+if(__name__ == "__main__"):
+    main()
