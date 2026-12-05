@@ -139,6 +139,7 @@ class Window(QMainWindow):
 
         self.cue_idx = 1
         self.id = ""
+        self.playing_cue = -1
 
         self.video = None
         self.videoWidget = VideoWidget(None)
@@ -236,13 +237,14 @@ class Window(QMainWindow):
         self.cue_idx = 0
         self._aspect_set = False
         self.id = id
+        self.playing_cue = -1
         self.progress.setMaximum(int(video.duration))
 
     def keyPressEvent(self, event):
         key = event.key()
 
-        if key == Qt.Key.Key_Space:
-            VIDEO.toggle_pause()
+        if ((key == Qt.Key.Key_Space) and (self.video != None)):
+            self.video.toggle_pause()
         elif key == Qt.Key.Key_Left:
             self.seekBackward()
         elif key == Qt.Key.Key_Right:
@@ -253,7 +255,8 @@ class Window(QMainWindow):
             super().keyPressEvent(event)
 
     def closeEvent(self, event):
-        self.video.close()
+        if(self.video != None):
+            self.video.close()
         super().closeEvent(event)
 
     def _check_size(self):
@@ -268,12 +271,18 @@ class Window(QMainWindow):
 
     def seekForward(self):
         self.video.seek(5, relative=True)
+        self._resync()
     
     def seekBackward(self):
         self.video.seek(-5, relative=True)
+        self._resync()
 
     def seekSlider(self):
         self.video.seek(self.progress.sliderPosition())
+        self._resync()
+
+    def cue_time(self, row):
+        return ((row[0] * 60) + row[1] + (row[2] / 100))
 
     def fileInputWindow(self):
         fileName, _ = QFileDialog.getOpenFileName(self, self.tr("Open Video"), "./", self.tr("Video Files (*.mp4)"))
@@ -298,29 +307,12 @@ class Window(QMainWindow):
             self.progress.setValue(int(pos))
         self._sync_caption(pos)
 
-    def _sync_caption(self, pos):
-        if not self.CAPTIONS:
-            return
+    def _show_caption(self, i):
+        cue = self.CAPTIONS[i]
 
-        i = self.cue_idx
-        while i < len(self.CAPTIONS) - 1 and pos >= ( (self.CAPTIONS[i + 1][0] * 60) + self.CAPTIONS[i + 1][1] + (self.CAPTIONS[i+1][2] / 100) ):
-            i += 1
-        while i > 0 and pos < ( (self.CAPTIONS[i][0] * 60) + self.CAPTIONS[i][1] + (self.CAPTIONS[i][2] / 100) ):
-            i -= 1
-
-        changed = (self.cue_idx != i)
-        self.cue_idx = i
-
-        if not changed:
-            return
-        else:
-            if ((self.video.speed != 1.0) or (self.video.volume != 1.0)):
-                self.video.set_speed(1.0)
-                self.video.set_volume(1.0)
-
-        if self.CAPTIONS[i][4] == 0:
-            text = self.CAPTIONS[i][3].replace("\\n", "\n").replace(";", ",").strip()
-            if text == "x":
+        if cue[4] == 0:
+            text = cue[3].replace("\\n", "\n").replace(";", ",").strip()
+            if text == "x" or text == "":
                 text = ""
                 self.captionLabel.setStyleSheet(
                     "color: white; background: rgba(0,0,0,0);"
@@ -333,28 +325,68 @@ class Window(QMainWindow):
                 )
             if text != self.captionLabel.text():
                 self.captionLabel.setText(text)
+
+    def _sync_caption(self, pos):
+        if not self.CAPTIONS:
             return
 
-        tts = AudioSegment.from_file("tts/" + self.id + "/" + str(i) + ".mp3")
-        ttsLength = tts.duration_seconds
-        start = (self.CAPTIONS[i][0] * 60) + self.CAPTIONS[i][1] + (self.CAPTIONS[i][2] / 100)
-        end = ( (self.CAPTIONS[i + 1][0] * 60) + self.CAPTIONS[i + 1][1] + (self.CAPTIONS[i+1][2] / 100) ) if i + 1 < len(self.CAPTIONS) else self.video.duration
-        vidLength = end - start
-        if vidLength <= 0:
+        i = 0
+        while i < len(self.CAPTIONS) - 1 and pos >= self.cue_time(self.CAPTIONS[i + 1]):
+            i += 1
+
+        self._show_caption(i)
+
+        if i == self.cue_idx:
+            return
+        self.cue_idx = i
+        self._start_tts(i)
+
+    def _start_tts(self, i):
+        if self.playing_overruns and self.audioPlayer.is_playing():
             return
 
-        factor = vidLength / ttsLength
-        print(f"cue {i}: tts={ttsLength:.2f}s vid={vidLength:.2f}s factor={factor:.2f}", flush=True)
+        cue = self.CAPTIONS[i]
 
-        self.audioPlayer.stop()
-        if 0.25 < factor < 10.0:
-            self.video.set_speed(max(0.25, min(10.0, factor)))
-            self.video.set_volume(.5)
-        else:
+        # Reset speed/volume from the previous cue, always.
+        if self.video.speed != 1.0 or self.video.volume != 1.0:
             self.video.set_speed(1.0)
             self.video.set_volume(1.0)
 
-        self.audioPlayer.play(f"tts/{self.id}/{i}.mp3")
+        if cue[4] == 0:
+            self.audioPlayer.stop()
+            self.playing_cue = -1
+            return
+
+        if self.playing_cue == i:
+            return
+
+        path = f"tts/{self.id}/{i}.mp3"
+        if not os.path.exists(path):
+            return
+
+        ttsLength = AudioSegment.from_file(path).duration_seconds
+        start = self.cue_time(cue)
+        end = self.cue_time(self.CAPTIONS[i + 1]) if i + 1 < len(self.CAPTIONS) else self.video.duration
+        vidLength = end - start
+        if vidLength <= 0 or ttsLength <= 0:
+            return
+
+        factor = vidLength / ttsLength
+        if 0.25 < factor < 10.0:
+            self.video.set_speed(factor)
+            self.video.set_volume(.5)
+
+        self.audioPlayer.stop()
+        self.audioPlayer.play(path)
+        self.playing_cue = i
+        self.playing_overruns = ttsLength > vidLength
+        
+    def _resync(self):
+        pos = self.video.get_pos()
+        self.cue_idx = 0
+        self.playing_cue = -1
+        self.audioPlayer.stop()
+        self._sync_caption(pos)
 
 app = QApplication([])
 win = Window()
