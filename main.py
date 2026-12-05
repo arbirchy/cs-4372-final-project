@@ -1,9 +1,8 @@
-
 import csv
 from PyQt6.QtCore import    (
                             QTimer, 
                             QSize, 
-                            Qt,
+                            Qt
                             )
 from PyQt6.QtWidgets import (
                             QApplication, 
@@ -17,6 +16,8 @@ from PyQt6.QtWidgets import (
                             QProgressBar,
                             QPushButton,
                             QSlider,
+                            QFileDialog,
+                            QMessageBox,
                             )
 from pyvidplayer2 import VideoPyQT
 import pyttsx3
@@ -24,34 +25,34 @@ from pydub import AudioSegment
 import pydub.playback as audio
 import os
 import subprocess
+import configparser
 
 ttsEngine = pyttsx3.init()
 ttsEngine.setProperty('rate', 100)
 
-FILENAME = "testRHOA"
+def initialize(f, id):
+    video = VideoPyQT(f)
+    captions = []
 
-VIDEO = VideoPyQT("videos/" + FILENAME + ".mp4")
-CAPTIONS = []
-with open("captions/" + FILENAME + ".csv", 'r') as captions:
-    captionsFile = csv.reader(captions)
-    next(captionsFile, None)
-    for caption in captionsFile:
-        caption[0] = int(caption[0])
-        caption[1] = int(caption[1])
-        caption[3] = int(caption[3])
-        CAPTIONS.append(caption)
+    with open(f"captions/{id}.csv", "r") as fh:
+        reader = csv.reader(fh)
+        next(reader, None)
+        for row in reader:
+            row[0], row[1], row[2], row[4] = int(row[0]), int(row[1]), int(row[2]), int(row[4])
+            captions.append(row)
 
-if not os.path.exists("tts/" + FILENAME):
-    os.mkdir("tts/" + FILENAME)
-for i in range(len(CAPTIONS)):
-    if CAPTIONS[i][3] != 0:
-        ttsEngine.save_to_file(CAPTIONS[i][2], "tts/" + FILENAME + "/" + str(i) + ".mp3")
-        ttsEngine.runAndWait()
+    os.makedirs(f"tts/{id}", exist_ok=True)
+
+    for i, cue in enumerate(captions):
+        path = f"tts/{id}/{i}.mp3"
+        if( (cue[4] != 0) and ( not (os.path.exists(path) ) ) ):
+            ttsEngine.save_to_file(cue[3], path)
+            ttsEngine.runAndWait()
+
+    return video, captions
 
 
-CURRIDX = 0
-
-class Player:
+class AudioPlayer:
     def __init__(self):
         self.proc = None
 
@@ -89,6 +90,8 @@ class VideoWidget(QWidget):
         self.timer.start(16)
 
     def paintEvent(self, _):
+        if self.video is None:
+            return
         w, h = self.size().width(), self.size().height()
         self.video.resize((w, h))
         self.video.draw(self, (0, 0))
@@ -124,12 +127,15 @@ class Window(QMainWindow):
     def __init__(self):
         super().__init__()
 
-        self.player = Player()
+        self.CAPTIONS = []
+
+        self.audioPlayer = AudioPlayer()
 
         self.cue_idx = 1
+        self.id = ""
 
-        self.video = VIDEO
-        self.videoWidget = VideoWidget(self.video)
+        self.video = None
+        self.videoWidget = VideoWidget(None)
         self.videoArea = VideoArea(self.videoWidget)
         self.videoContainer = QStackedLayout()
         self.videoContainer.setStackingMode(QStackedLayout.StackingMode.StackAll)
@@ -153,7 +159,14 @@ class Window(QMainWindow):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         bannerTop = QHBoxLayout()
-        bannerTop.addWidget(QLabel("Top Banner"))
+        fileInput = QPushButton("File")
+        fileInput.clicked.connect(self.fileInputWindow)
+        fileInput.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        preferences = QPushButton("Preferences")
+        # preferences.clicked.connect()
+        preferences.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+        bannerTop.addWidget(fileInput)
+        bannerTop.addWidget(preferences)
         bannerTop.addStretch()
 
         bannerBtm = QHBoxLayout()
@@ -162,18 +175,24 @@ class Window(QMainWindow):
         seekBackwards.clicked.connect(self.seekBackward)
         seekBackwards.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
 
+        startTime = QLabel("0:00")
+
         self.progress = QSlider(Qt.Orientation.Horizontal)
         self.progress.setMinimum(0)
-        self.progress.setMaximum(int(self.video.duration))
+        self.progress.setMaximum(0)
         self.progress.sliderReleased.connect(self.seekSlider)
         self.progress.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
+
+        self.finishTime = QLabel("0:00")
 
         seekForwards = QPushButton("»")
         seekForwards.clicked.connect(self.seekForward)
         seekForwards.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
 
         bannerBtm.addWidget(seekBackwards)
+        bannerBtm.addWidget(startTime)
         bannerBtm.addWidget(self.progress, 1)      # stretch so the bar fills the gap
+        bannerBtm.addWidget(self.finishTime)
         bannerBtm.addWidget(seekForwards)
 
         mainLayout = QVBoxLayout()
@@ -190,6 +209,28 @@ class Window(QMainWindow):
         self.timer.timeout.connect(self._check_size)
         self.timer.timeout.connect(self.tick)
         self.timer.start(16)
+
+        QTimer.singleShot(0, self.fileInputWindow)
+
+    def loadVideo(self, path, id):
+        try:
+            video, captions = initialize(path, id)
+        except FileNotFoundError:
+            QMessageBox.warning(self, self.tr("Missing captions"),
+                                self.tr(f"No captions/{id}.csv found."))
+            return
+
+        if(not(self.video is None)):
+            self.audioPlayer.stop()
+            self.video.close()
+        self.video = video
+        self.videoWidget.video = video
+        self.finishTime.setText(str(int(video.duration) // 60) + ":" + str(int(video.duration) % 60))
+        self.CAPTIONS = captions
+        self.cue_idx = 0
+        self._aspect_set = False
+        self.id = id
+        self.progress.setMaximum(int(video.duration))
 
     def keyPressEvent(self, event):
         key = event.key()
@@ -208,7 +249,7 @@ class Window(QMainWindow):
         super().closeEvent(event)
 
     def _check_size(self):
-        if self._aspect_set:
+        if ((self.video is None) or (self._aspect_set)):
             return
         w, h = self.video.current_size
         if w > 0 and h > 0:
@@ -226,21 +267,37 @@ class Window(QMainWindow):
     def seekSlider(self):
         self.video.seek(self.progress.sliderPosition())
 
+    def fileInputWindow(self):
+        fileName, _ = QFileDialog.getOpenFileName(self, self.tr("Open Video"), "./", self.tr("Video Files (*.mp4)"))
+        
+        if not fileName:
+            return
+
+        id = os.path.splitext(os.path.basename(fileName))[0]
+        
+        print(fileName)
+        print(id)
+
+        self.loadVideo(fileName, id)
+
+    # def preferencesWindow(self):
+
     def tick(self):
-        if self.video.paused:
+        if ((self.video is None) or (self.video.paused)):
             return
         pos = self.video.get_pos()
-        self.progress.setValue(int(pos))
+        if(not (self.progress.isSliderDown())):
+            self.progress.setValue(int(pos))
         self._sync_caption(pos)
 
     def _sync_caption(self, pos):
-        if not CAPTIONS:
+        if not self.CAPTIONS:
             return
 
         i = self.cue_idx
-        while i < len(CAPTIONS) - 1 and pos >= (CAPTIONS[i + 1][0] * 60 + CAPTIONS[i + 1][1]):
+        while i < len(self.CAPTIONS) - 1 and pos >= ( (self.CAPTIONS[i + 1][0] * 60) + self.CAPTIONS[i + 1][1] + (self.CAPTIONS[i+1][2] / 100) ):
             i += 1
-        while i > 0 and pos < (CAPTIONS[i][0] * 60 + CAPTIONS[i][1]):
+        while i > 0 and pos < ( (self.CAPTIONS[i][0] * 60) + self.CAPTIONS[i][1] + (self.CAPTIONS[i][2] / 100) ):
             i -= 1
 
         changed = (self.cue_idx != i)
@@ -253,18 +310,27 @@ class Window(QMainWindow):
                 self.video.set_speed(1.0)
                 self.video.set_volume(1.0)
 
-        if CAPTIONS[i][3] == 0:
-            text = CAPTIONS[i][2].replace("\\n", "\n").replace(";", ",")
+        if self.CAPTIONS[i][4] == 0:
+            text = self.CAPTIONS[i][3].replace("\\n", "\n").replace(";", ",").strip()
             if text == "x":
                 text = ""
+                self.captionLabel.setStyleSheet(
+                    "color: white; background: rgba(0,0,0,0);"
+                    "font-size: 14px;"
+                )
+            else:
+                self.captionLabel.setStyleSheet(
+                    "color: white; background: rgba(0,0,0,160);"
+                    "font-size: 14px;"
+                )
             if text != self.captionLabel.text():
                 self.captionLabel.setText(text)
             return
 
-        tts = AudioSegment.from_file("tts/" + FILENAME + "/" + str(i) + ".mp3")
+        tts = AudioSegment.from_file("tts/" + self.id + "/" + str(i) + ".mp3")
         ttsLength = tts.duration_seconds
-        start = CAPTIONS[i][0] * 60 + CAPTIONS[i][1]
-        end = (CAPTIONS[i + 1][0] * 60 + CAPTIONS[i + 1][1]) if i + 1 < len(CAPTIONS) else self.video.duration
+        start = (self.CAPTIONS[i][0] * 60) + self.CAPTIONS[i][1] + (self.CAPTIONS[i][2] / 100)
+        end = ( (self.CAPTIONS[i + 1][0] * 60) + self.CAPTIONS[i + 1][1] + (self.CAPTIONS[i+1][2] / 100) ) if i + 1 < len(self.CAPTIONS) else self.video.duration
         vidLength = end - start
         if vidLength <= 0:
             return
@@ -272,7 +338,7 @@ class Window(QMainWindow):
         factor = vidLength / ttsLength
         print(f"cue {i}: tts={ttsLength:.2f}s vid={vidLength:.2f}s factor={factor:.2f}", flush=True)
 
-        self.player.stop()
+        self.audioPlayer.stop()
         if 0.25 < factor < 10.0:
             self.video.set_speed(max(0.25, min(10.0, factor)))
             self.video.set_volume(.5)
@@ -280,8 +346,7 @@ class Window(QMainWindow):
             self.video.set_speed(1.0)
             self.video.set_volume(1.0)
 
-        self.player.play(f"tts/{FILENAME}/{i}.mp3")
-
+        self.audioPlayer.play(f"tts/{self.id}/{i}.mp3")
 
 app = QApplication([])
 win = Window()
@@ -289,5 +354,3 @@ win.setWindowTitle("Accessible Media Player")
 win.setMinimumSize(QSize(640,420))
 win.show()
 app.exec()
-
-VIDEO.close()
