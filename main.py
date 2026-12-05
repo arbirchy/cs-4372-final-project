@@ -2,7 +2,7 @@
 # EcoGPT was used to assist me in crafting the GUI, not for media components.
 
 # TODO:
-# - complete 3 more test cases
+# - complete 2 more test cases
 # - measure statistics in log.csv and report statistics
 # - write report (diagrams, information flow, etc)
 
@@ -246,13 +246,13 @@ class Window(QMainWindow):
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         bannerTop = QHBoxLayout()
-        fileInput = QPushButton("File")
+        fileInput = QPushButton("File (F)")
         fileInput.clicked.connect(self.fileInputWindow)
         fileInput.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        preferences = QPushButton("Preferences")
+        preferences = QPushButton("Preferences (P)")
         preferences.clicked.connect(self.preferencesWindow)
         preferences.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        search = QPushButton("Search")
+        search = QPushButton("Search (T)")
         search.clicked.connect(self.searchWindow)
         search.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         bannerTop.addWidget(fileInput)
@@ -678,6 +678,8 @@ class SearchPane(QWidget):
             btn.clicked.connect(lambda _=False, i=i: self.selected.emit(i))
 
             data = cue[3].replace("\\n", "\n").strip().replace(";", ",")
+            if data[len(data) - 1] == ",":
+                data = data[:len(data)-1]
             if(data == 'x' or data == ''):
                 data = "[Break]"
             if(cue[4] != 0):
