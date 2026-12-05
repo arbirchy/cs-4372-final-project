@@ -1,3 +1,9 @@
+# TODO:
+# - transcript searcher
+# - complete test cases
+# - measure statistics
+# - write report
+
 import csv
 from PyQt6.QtCore import    (
                             QTimer, 
@@ -241,6 +247,8 @@ class Window(QMainWindow):
             self.seekBackward()
         elif key == Qt.Key.Key_Right:
             self.seekForward()
+        elif key == Qt.Key.Key_F:
+            self.fileInputWindow()
         else:
             super().keyPressEvent(event)
 
