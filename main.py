@@ -306,6 +306,8 @@ class Window(QMainWindow):
             self.seekForward()
         elif key == Qt.Key.Key_F:
             self.fileInputWindow()
+        elif key == Qt.Key.Key_P:
+            self.preferencesWindow()    
         else:
             super().keyPressEvent(event)
 
@@ -436,11 +438,6 @@ class Window(QMainWindow):
 
         cue = self.CAPTIONS[i]
 
-        # Reset speed/volume from the previous cue, always.
-        if self.video.speed != 1.0 or self.video.volume != 1.0:
-            self.video.set_speed(1.0)
-            self.video.set_volume(1.0)
-
         if cue[4] == 0:
             self.audioPlayer.stop()
             self.playing_cue = -1
@@ -459,14 +456,6 @@ class Window(QMainWindow):
         vidLength = end - start
         if vidLength <= 0 or ttsLength <= 0:
             return
-
-        factor = vidLength / ttsLength
-        if 0.9 < factor < 1.1:
-            self.video.set_speed(1.0)
-            self.video.set_volume(1.0)
-        elif 0.25 < factor < 10.0:
-            self.video.set_speed(factor)
-            self.video.set_volume(.5)
 
         self.audioPlayer.stop()
         self.audioPlayer.play(path)
@@ -534,8 +523,7 @@ class PreferencesPane(QWidget):
 
     def capsOnUpdate(self):
         self.config["capsOn"] = self.capsOnControl.isChecked()
-        self.apply()
-        
+        self.apply()     
 
 class SearchPane(QWidget):
     def __init__(self, parent=None):
