@@ -4,25 +4,33 @@ This is a multimedia player with an accessible featureset, integrating video and
 ## Core Objectives
 Most core objectives from the progress update, plus further quality-of-life and accessibility improvements, were implemented:
 ### Captioning
+
 ️* ✅ Inclusion, differentiation in CSV database
 ️* ✅ Toggle on/off through Preferences
 ️* ✅ Captions appear as intended on seek
 ️* ✅ Captions appear as intended on AV video playback rate change
 ️* ✅ Caption style editor from preset
 * ❌ Adjust caption location where appropriate
+* 
 ### Audio Description
+
 ️* ✅ Inclusion, differentiation in CSV database
 ️* ✅ Toggle on/off through Preferences
 ️* ✅ TTS enunciator reads out audio descriptions at timestamps
 * ❌ Dynamic AV video playback rate change based on length of TTS clip
+
 ### Transcript Navigator
+
 * ✅ View and scroll through transcript, organized by timestamp and text data (whether caption or audio description)
 * ✅ Transcript search filters results to only entries containing search query data
 * ✅ Clicking on a timestamp results in the video seeking to that timestamp
+
 ### Accessible Controls
+
 * ✅ System dialogs, such as file input, were used as much as possible to take advantage of native accessible controls
 * ✅ Keyboard focus remains on keyboard input when main window is focused, allowing for keyboard seek, pause/play, and dialog access
 * ✅ Static AV video playback rate settable and universally accessible (via mouse and keyboard) by user
+
 ## Pipeline Design
 
 <img width="3444" height="1320" alt="image" src="https://github.com/user-attachments/assets/38aac3b7-59b8-4f42-bb91-ed9495cdb549" />
