@@ -45,7 +45,13 @@ import configparser
 ttsEngine = pyttsx3.init()
 ttsEngine.setProperty('rate', 150)
 
-# global helper functions
+#
+# --- GLOBAL HELPER FUNCTIONS
+#
+
+# given a file and ident (filename without extension or path),
+# turns min, sec, cs, and cap/tts switcher to ints, 
+# puts all data into captions file, calls tts initialization
 def initialize(f, ident):
     video = VideoPyQT(f)
     captions = []
@@ -66,6 +72,8 @@ def initialize(f, ident):
 
     return video, captions, config
 
+# generates TTS WAVs for tts==1 given a captions file,
+# stores them under /tts/captions/cue
 def initTTS(captions, ident):
     for i, cue in enumerate(captions):
         path = f"tts/{ident}/{i}.wav"
@@ -76,6 +84,7 @@ def initTTS(captions, ident):
             ttsEngine.runAndWait()
     return
 
+# given label string, give stylesheet
 def styleSheet(option):
     #guard
     if(option is None):
@@ -93,7 +102,9 @@ def styleSheet(option):
     return "color: white; background: rgba(0,0,0,160); font-size: 14px;"
 
 BLANK = "color: white; background: rgba(0,0,0,0); font-size: 14px;" # blank stylesheet global
+LOGS = [["label", "reported", "deadline", "video", "captions?", "tts?"]] # blank global logs
 
+# write preferences.ini from params
 def writeConfig (
                 isTTS,
                 ttsRate,
@@ -112,6 +123,7 @@ def writeConfig (
     with open("preferences.ini", 'w') as configfile:
         config.write(configfile)
 
+# read preferences.ini to dictionary
 def readConfig():
     config = configparser.ConfigParser()
     
@@ -158,6 +170,7 @@ class AudioPlayer:
                 self.proc.kill()
         self.proc = None
 
+# where PyQtPlayer is painted
 class VideoWidget(QWidget):
     def __init__(self, video, parent=None):
         super().__init__(parent)
@@ -178,6 +191,8 @@ class VideoWidget(QWidget):
         self.video.resize((w, h))
         self.video.draw(self, (0, 0))
 
+# container for VideoWidget so that it can be resizeable
+# (+ a bunch of other QoL stuff for the window)
 class VideoArea(QWidget):
     def __init__(self, video_widget, parent=None):
         super().__init__(parent)
@@ -205,12 +220,18 @@ class VideoArea(QWidget):
         y = (avail_h - h) // 2
         self.vw.setGeometry(x, y, w, h)
 
+# main window class
 class Window(QMainWindow):
     def __init__(self):
+        # pulls in blank stylesheet template from glob
         global BLANK
+
+        # pulls in log file for tracking
+        global LOGS
 
         super().__init__()
 
+        # instance variable initialization
         self.CAPTIONS = []
 
         self.audioPlayer = AudioPlayer()
@@ -224,6 +245,9 @@ class Window(QMainWindow):
         self.p = None
         self.s = None
 
+        #                            caption
+        #                                   \
+        # video -> videoWidget -> videoArea -> videoContainer
         self.video = None
         self.videoWidget = VideoWidget(None)
         self.videoArea = VideoArea(self.videoWidget)
@@ -233,6 +257,7 @@ class Window(QMainWindow):
         self.caption = QWidget(self)
         self.videoContainer.addWidget(self.caption)
 
+        # sets captionLabel format, etc
         self.captionLabel = QLabel("", self.caption)
         self.captionLabel.setWordWrap(True)
         self.captionLabel.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignBottom)
@@ -245,6 +270,7 @@ class Window(QMainWindow):
         self.setFocus()
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
+        # builds top bar format, removes focus ability for keyboard from top bar
         bannerTop = QHBoxLayout()
         fileInput = QPushButton("File (F)")
         fileInput.clicked.connect(self.fileInputWindow)
@@ -260,6 +286,7 @@ class Window(QMainWindow):
         bannerTop.addWidget(search)
         bannerTop.addStretch()
 
+        # builds bottom bar format (seek buttons and slider) in the same way
         bannerBtm = QHBoxLayout()
 
         seekBackwards = QPushButton("«")
@@ -282,10 +309,11 @@ class Window(QMainWindow):
 
         bannerBtm.addWidget(seekBackwards)
         bannerBtm.addWidget(startTime)
-        bannerBtm.addWidget(self.progress, 1)      # stretch so the bar fills the gap
+        bannerBtm.addWidget(self.progress, 1)
         bannerBtm.addWidget(self.finishTime)
         bannerBtm.addWidget(seekForwards)
 
+        # builds mainWindow and gives videoContainer stretching powers
         mainLayout = QVBoxLayout()
         mainLayout.addLayout(bannerTop)
         mainLayout.addLayout(self.videoContainer, 1)
@@ -301,8 +329,10 @@ class Window(QMainWindow):
         self.timer.timeout.connect(self.tick)
         self.timer.start(16)
 
+        # triggers fileInputWindow() on program start
         QTimer.singleShot(0, self.fileInputWindow)
 
+    # loads video and changes all relevant instance (self.---) variables
     def loadVideo(self, path, ident):
         try:
             video, captions, self.config = initialize(path, ident)
@@ -316,7 +346,10 @@ class Window(QMainWindow):
             self.video.close()
         self.video = video
         self.videoWidget.video = video
-        self.finishTime.setText(str(int(video.duration) // 60) + ":" + str(int(video.duration) % 60))
+        if(int(video.duration) % 60 < 10):
+            self.finishTime.setText(str(int(video.duration) // 60) + ":0" + str(int(video.duration) % 60))
+        else:
+            self.finishTime.setText(str(int(video.duration) // 60) + ":" + str(int(video.duration) % 60))
         self.CAPTIONS = captions
         self.cue_idx = 0
         self._aspect_set = False
@@ -325,6 +358,7 @@ class Window(QMainWindow):
         self.playing_overruns = False
         self.progress.setMaximum(int(video.duration))
 
+    # runs on key signal, is focus for keyboard accessible controls and pause
     def keyPressEvent(self, event):
         key = event.key()
 
@@ -343,11 +377,15 @@ class Window(QMainWindow):
         else:
             super().keyPressEvent(event)
 
+    # video deconstructor for memory management
     def closeEvent(self, event):
         if(self.video != None):
             self.video.close()
         super().closeEvent(event)
 
+    # runs on tick() when window resized, messes with
+    # VideoArea() and VideoWidget() to ensure video
+    # remains at aspect ratio
     def _check_size(self):
         if ((self.video is None) or (self._aspect_set)):
             return
@@ -358,26 +396,32 @@ class Window(QMainWindow):
             self.progress.setMaximum(int(self.video.duration))
             self._aspect_set = True
 
+    # forward 5 secs, triggered by right key or forwards seek QPushButton()
     def seekForward(self):
         self.video.seek(5, relative=True)
         self._resync()
     
+    # back 5 secs, triggered by left key or backwards seek QPushButton()
     def seekBackward(self):
         self.video.seek(-5, relative=True)
         self._resync()
 
+    # sets video position to second provided by slider
     def seekSlider(self):
         self.video.seek(self.progress.sliderPosition(), relative=False)
         self._resync()
 
+    # miscellaneous seek function to go to a cue timestamp in self.CAPTIONS[]
     def seekToCue(self, i):
         cue = self.CAPTIONS[i]
         self.video.seek(self.cue_time(cue), relative=False)
         self._resync()
 
+    # helper function, returns decimal timestamp i.e. 1:21.56 returns 81.56
     def cue_time(self, row):
         return ((row[0] * 60) + row[1] + (row[2] / 100))
 
+    # creates window, native or Qt, to pick .mp4 file
     def fileInputWindow(self):
         fileName, _ = QFileDialog.getOpenFileName(self, self.tr("Open Video"), "./", self.tr("Video Files (*.mp4)"))
         
@@ -391,6 +435,7 @@ class Window(QMainWindow):
 
         self.loadVideo(fileName, ident)
 
+    # creates instance of PreferencesPane() and updates self.config when config changed
     def preferencesWindow(self):
         if(self.p == None):
             self.p = PreferencesPane()
@@ -398,6 +443,7 @@ class Window(QMainWindow):
         self.p.setWindowTitle("Preferences")
         self.p.show()
 
+    # creates instance of SearchPane() and updates video timestamp if button clicked on
     def searchWindow(self):
         if self.s is None:
             self.s = SearchPane(self.CAPTIONS)
@@ -410,6 +456,7 @@ class Window(QMainWindow):
         self.s.setWindowTitle("Transcript Search")
         self.s.show()
 
+    # blanket config update, triggered by changed signal in preferencesWindow()
     def updateConfig(self):
         global BLANK
 
@@ -433,6 +480,7 @@ class Window(QMainWindow):
         if((self.config["vpr"] != old["vpr"]) and (self.config["vpr"] != self.video.speed)):
             self.video.set_speed(self.config["vpr"])
 
+    # runs every 16 ms, controls caption/tts sync
     def tick(self):
         if ((self.video is None) or (self.video.paused)):
             return
@@ -441,6 +489,7 @@ class Window(QMainWindow):
             self.progress.setValue(int(pos))
         self._sync_caption(pos)
 
+    # shows captions on screen by changing self.captionLabel
     def _show_caption(self, i):
         global BLANK
         cue = self.CAPTIONS[i]
@@ -454,7 +503,9 @@ class Window(QMainWindow):
                 self.captionLabel.setStyleSheet(styleSheet(self.config["style"]))
             if text != self.captionLabel.text():
                 self.captionLabel.setText(text)
+                LOGS.append(["captionChange", self.cue_time(cue), self.video.get_pos(), self.ident, self.config["capsOn"], self.config["ttsOn"]])
 
+    # triggered every tick(). controls captions and triggers tts() if relevant
     def _sync_caption(self, pos):
         if((not self.CAPTIONS) or (self.config["capsOn"] == False and self.config["ttsOn"] == False)):
             return
@@ -468,13 +519,13 @@ class Window(QMainWindow):
         if i == self.cue_idx:
             return
         self.cue_idx = i
+        LOGS.append(["cueChange", self.cue_time(self.CAPTIONS[i]), self.video.get_pos(), self.ident, self.config["capsOn"], self.config["ttsOn"]])
 
         if(self.config["ttsOn"] == True):
             self._start_tts(i)
 
+    # tts if needed, plays .wav in /tts/ident/ with ffmpeg AudioPlayer help
     def _start_tts(self, i):
-        print(f"START cue {i} at pos={self.video.get_pos():.2f} playing_cue={self.playing_cue}", flush=True)
-
         if self.playing_overruns and self.audioPlayer.is_playing():
             return
 
@@ -500,10 +551,12 @@ class Window(QMainWindow):
             return
 
         self.audioPlayer.stop()
+        LOGS.append(["ttsPlay", self.cue_time(cue), self.video.get_pos(), self.ident, self.config["capsOn"], self.config["ttsOn"]])
         self.audioPlayer.play(path)
         self.playing_cue = i
         self.playing_overruns = ttsLength > vidLength
         
+    # resync after seek
     def _resync(self):
         pos = self.video.get_pos()
         self.cue_idx = 0
@@ -512,6 +565,7 @@ class Window(QMainWindow):
         self.audioPlayer.stop()
         self._sync_caption(pos)
 
+# settings/preferences pane, loads preferences.ini, displays and changes .ini on every change
 class PreferencesPane(QWidget):
     changed = pyqtSignal()
 
@@ -601,9 +655,12 @@ class PreferencesPane(QWidget):
         self.config["style"] = self.styleControl.currentText()
         self.apply()
 
+# transcript search pane
 class SearchPane(QWidget):
     selected = pyqtSignal(int)
     
+    # creates structure where QPushButton is labeled with timestamp, with text next to it. triggers
+    # empty runSearch() on window open to show all transcript entries.
     def __init__(self, captions, parent=None):
         super().__init__(parent)
 
@@ -630,26 +687,29 @@ class SearchPane(QWidget):
 
         QTimer.singleShot(0, self.runSearch)
 
+    # given row from captions[], return value like 1:50.26 in string format
     def str_cue_time(self, row):
         minutes = str(row[0])
         seconds = row[1]
         centiseconds = row[2]
 
-        if(0 <= seconds <= 10):
+        if(0 <= seconds < 10):
             seconds = "0" + str(seconds)
         else:
             seconds = str(seconds)
 
-        if(0 <= centiseconds <= 10):
+        if(0 <= centiseconds < 10):
             centiseconds = "0" + str(centiseconds)
         else:
             centiseconds = str(centiseconds)
 
         return (minutes + ":" + seconds + "." + centiseconds)
 
+    # captions setter for any mid-video changes
     def setCaptions(self, captions):
         self.CAPTIONS = captions
 
+    # clears results and layout on every search change
     def clearResults(self):
         while self.resultsLayout.count():
             item = self.resultsLayout.takeAt(0)
@@ -658,6 +718,7 @@ class SearchPane(QWidget):
                 w.setParent(None)
                 w.deleteLater()
 
+    # search and layouting algorithm for transcript searcher
     def runSearch(self, text=""):
         if(not self.CAPTIONS):
             return
@@ -691,13 +752,23 @@ class SearchPane(QWidget):
             rowLayout.addWidget(label, 1)
             self.resultsLayout.addWidget(row)
 
+# initializes QApplication() and sets Window()
 def main():
-    app = QApplication([])
-    win = Window()
-    win.setWindowTitle("Accessible Media Player")
-    win.setMinimumSize(QSize(640,420))
-    win.show()
-    app.exec()
+    global LOGS
+
+    os.remove("latestLog.csv")
+    with open("latestLog.csv", "w") as logFile:
+        writer = csv.writer(logFile)
+
+        app = QApplication([])
+        win = Window()
+        win.setWindowTitle("Accessible Media Player")
+        win.setMinimumSize(QSize(640,420))
+        win.show()
+        app.exec()
+
+        for row in LOGS:
+            writer.writerow(row)
 
 if(__name__ == "__main__"):
     main()
