@@ -1,11 +1,6 @@
 # AI DISCLOSURE:
 # EcoGPT was used to assist me in crafting the GUI, not for media components.
 
-# TODO:
-# - complete 2 more test cases
-# - measure statistics in log.csv and report statistics
-# - write report (diagrams, information flow, etc)
-
 import csv
 from PyQt6.QtCore import    (
                             QTimer, 
