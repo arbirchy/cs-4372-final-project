@@ -54,7 +54,7 @@ def initialize(f, ident):
     config = readConfig()
     ttsEngine.setProperty('rate', config["ttsRate"])
 
-    with open(f"captions/{ident}.csv", "r") as fh:
+    with open(f"captions/{ident}.csv", "r", newline="") as fh:
         reader = csv.reader(fh)
         next(reader, None)
         for row in reader:
@@ -752,7 +752,7 @@ def main():
     global LOGS
 
     os.remove("latestLog.csv")
-    with open("latestLog.csv", "w") as logFile:
+    with open("latestLog.csv", "w", newline="") as logFile:
         writer = csv.writer(logFile)
 
         app = QApplication([])
