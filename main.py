@@ -32,11 +32,9 @@ from PyQt6.QtWidgets import (
 from pyvidplayer2 import VideoPyQT
 import pyttsx3
 from pydub import AudioSegment
-import pydub.playback as audio
 import os
 import subprocess
 import configparser
-
 ttsEngine = pyttsx3.init()
 ttsEngine.setProperty('rate', 150)
 
